@@ -4,11 +4,12 @@
 
 **Topic:** Memory Dependence Prediction and Speculative Load Scheduling in Out-of-Order Processors
 
-## Paper
+## Paper and Presentation
 
 | Document | Link |
 |---|---|
 | Survey paper (PDF) | [MDP_survey.pdf](survey_paper/MDP_survey.pdf) |
+| Presentation slides (PPTX) | [ecse6320_ppt_rashid_s.pptx](presentation/ecse6320_ppt_rashid_s.pptx) |
 
 ## Repository Structure
 
@@ -16,6 +17,7 @@
 |---|---|
 | `survey_paper/` | The survey paper: compiled PDF (`MDP_survey.pdf`) and LaTeX source in `latex/` (`main.tex`, section files `sec1`–`sec7`, `refs.bib`) |
 | `reference_papers/` | The 7 papers cited in the survey |
+| `presentation/` | In-class presentation slides (`ecse6320_ppt_rashid_s.pptx`) |
 
 ## AI Use
 

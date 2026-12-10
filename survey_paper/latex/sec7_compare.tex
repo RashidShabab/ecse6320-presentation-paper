@@ -1,0 +1,21 @@
+\section{Comparative Analysis}
+\label{sec:compare}
+
+Table~\ref{tab:compare} compares the predictors' organization. Several trends emerge.
+
+\textbf{From sets to contexts:} The unit of prediction has evolved from a set of stores per load~\cite{storesets} to a store distance with a few bits of path history~\cite{nosq}, and then with exactly the relevant path~\cite{phast} or long history and explicit non-dependences~\cite{mascot}, trading storage and lookup complexity for fewer errors.
+
+\textbf{False dependences are the dominant error:} Because a violation costs more than a delay, practical predictors are biased toward predicting dependence, and Store Sets loses performance mainly to false dependences~\cite{storesets,phast,panayi24}. PHAST, MASCOT and both labeling works target them directly.
+
+\textbf{From ordering to communication:} Cloaking showed that a dependence prediction can carry a value~\cite{cloaking99}, NoSQ that bypassing can replace the store queue~\cite{nosq}, and MASCOT that SMB still offers 2--3\% headroom beyond perfect MDP~\cite{mascot}; all three bypass only at very high confidence.
+
+\textbf{Methodology:} The studies use different simulators, ISAs, cores and benchmarks, and Store Sets is the only baseline shared by most of them; only NoSQ, PHAST and MASCOT have been compared in a common infrastructure~\cite{phast,mascot}.
+
+\section{Concluding Remarks and Future Outlook}
+\label{sec:conclusion}
+
+In this paper, we surveyed memory dependence prediction from Store Sets (1998) to PG-MDP (2026), organized into synchronization-based, communication-based, context-sensitive and software-assisted approaches. Two open challenges stand out.
+
+\textbf{Combining context-sensitive predictors with labels:} MASCOT records non-dependences, while PG-MDP removes always-independent loads; combining them would let the predictor focus on path-dependent loads (Fig.~\ref{fig:example}(b)), as both labeling works suggest~\cite{panayi24,pgmdp}.
+
+\textbf{Security:} Speculatively reading or bypassing memory can transiently expose wrong data, yet none of these techniques has been evaluated for security.

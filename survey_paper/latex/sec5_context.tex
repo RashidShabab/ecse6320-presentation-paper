@@ -1,0 +1,102 @@
+\section{Context-Sensitive Predictors}
+\label{sec:context}
+
+The predictors in Sections~\ref{sec:sync} and \ref{sec:comm} associate a prediction with a static load (and, at most, a few bits of path history in NoSQ). This section reviews two recent predictors that use branch history systematically, borrowing the organization of the TAGE branch predictor: several tagged tables indexed with different history lengths, of which the longest matching entry provides the prediction.
+
+\subsection{PHAST}
+\label{sec:phast}
+
+\subsubsection{Motivation} Kim and Ros~\cite{phast} first quantify the problem: the gap between Store Sets and an ideal predictor grows from about 1.8\% on a Nehalem-like core to 6.0\% on an Alder Lake-like core. They note that Store Sets and similar predictors link loads to \emph{sets} of stores, which mainly causes stalls on false dependences rather than violations. Predictors that track a single store distance with branch context, such as NoSQ and an earlier TAGE-based MDP (MDP-TAGE), use fixed or blindly increasing history lengths, which either miss dependences or waste table entries~\cite{phast}.
+
+\subsubsection{Key insight} A load usually depends on a single store, the youngest conflicting one: loads that read from multiple stores account for only 0.04\% of executed loads on average. The minimum context that identifies whether the dependence occurs is the path between the conflicting store and the load, which PHAST counts in \emph{divergent} branches, i.e., conditional branches and indirect jumps~\cite{phast}. Using a shorter history cannot separate the paths, and using a longer one spreads the same dependence over many entries.
+
+\subsubsection{Structure} PHAST has eight tables, one per history length of 0, 2, 4, 6, 8, 12, 16 and 32 divergent branches. Each table is 4-way set-associative with 128 sets (512 entries), and each entry holds a 16-bit tag, a 7-bit store distance, a 4-bit confidence counter and 2 LRU bits, for 14.5\,KB in total. The history contributes the direction bit of conditional branches and the five least-significant bits of indirect targets; it is folded and XORed with a hash of the load PC to form the index and tag~\cite{phast}. Figure~\ref{fig:phast} illustrates the organization.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, >=Stealth,
+  t/.style={draw, minimum width=0.62cm, minimum height=0.8cm, inner sep=0pt, align=center}]
+\node[font=\tiny, align=center] (code) at (0,0.15) {\texttt{st}\\$\downarrow$\\$N$ divergent\\branches\\$\downarrow$\\\texttt{ld}};
+\foreach \i/\h in {0/0,1/2,2/4,3/6,4/8,5/12,6/16,7/32} {
+  \node[t] (T\i) at (1.4+0.75*\i,0.15) {T$_{\i}$\\[1pt]{\tiny h=\h}};
+}
+\draw[->, thick] (code.east) -- node[above, font=\tiny, text width=1cm, align=center] {} (T0.west);
+\node[draw, rounded corners=1pt, align=center, text width=4.6cm, font=\tiny] (alloc) at (4.05,-0.95) {On a true conflict at commit: allocate in the table whose history length matches $N{+}1$ (rounded to the nearest length)};
+\draw[->] (alloc.north) -- (T4.south);
+\node[draw, rounded corners=1pt, align=center, text width=4.6cm, font=\tiny] (pred) at (4.05,1.15) {At decode: search all tables; the longest match with nonzero confidence gives the store distance};
+\draw[->] (T4.north) -- (pred.south);
+\end{tikzpicture}
+\caption{PHAST~\cite{phast}. The history length used for each dependence is chosen from the number of divergent branches $N$ between the conflicting store and the load.}
+\label{fig:phast}
+\end{figure}
+
+\subsubsection{Allocation and training} When a true dependence is detected, PHAST counts the $N$ divergent branches between the store and the load and trains the entry using $N+1$ divergent branches older than the load. A new entry receives the store distance and maximum confidence; confidence decreases when the load waits for the wrong store and is reset when it waits for the correct one~\cite{phast}. Training happens at commit, so the predictor does not learn dependences on stores that had not yet executed; the authors found that updating at mis-speculation time instead performs worse, so commit-time training is a design requirement~\cite{phast}.
+
+\subsubsection{Prediction} All eight tables are searched in parallel at decode. The longest matching history with nonzero confidence provides the store distance, which is converted to a specific store by subtracting it from the most recent SQ index; no match, or zero confidence, means no dependence is predicted~\cite{phast}. The authors also filter squashes for loads that already received forwarded data from a younger store, which they report is important for PHAST's performance: PHAST gains about 5\% from this filter, compared with about 2\% for NoSQ and MDP-TAGE and under 1\% for Store Sets.
+
+\subsubsection{Evaluation} On an Alder Lake-like x86 core (512-entry ROB) running SPEC CPU2017 rate~\cite{phast}, the 14.5\,KB PHAST outperforms an 18.5\,KB Store Sets by 5.05\%, a 19\,KB NoSQ by 1.29\% and a 38.6\,KB MDP-TAGE by 3.04\%, and is only 1.50\% behind an ideal predictor. Mispredictions fall by 62.5\% to 70.0\% on average relative to these predictors, and a 7.25\,KB version still reaches 97.74\% of ideal performance~\cite{phast}.
+
+\subsubsection{Limitations} PHAST performs poorly on \texttt{502.gcc} and \texttt{541.leela}, which have many conflicts that depend on data rather than on paths and therefore cause false dependences. Some benchmarks have many paths that are each used only a few times, so long histories add little~\cite{phast}. PHAST also predicts only dependences; it does not exploit bypassing opportunities.
+
+\subsection{MASCOT}
+\label{sec:mascot}
+
+\subsubsection{Motivation} Mose \emph{et al.}~\cite{mascot} observe that MDP and SMB have opposite misprediction costs, so they had been predicted with separate, unrelated schemes, wasting area and missing opportunities. On a Golden Cove-like core, perfect MDP with SMB outperforms perfect MDP alone by 2.1\%, and the fraction of loads with bypassing opportunities ranges from about 5\% to 40\%~\cite{mascot}.
+
+\subsubsection{Key insight} A TAGE predictor for branches allocates a new entry with the correct direction in a table with longer history whenever it mispredicts. Earlier TAGE-like MDPs allocated entries only for observed \emph{dependences}, so once a load had depended on a store along one path, the entry kept predicting the dependence on every other path. MASCOT instead also allocates entries that record a \emph{non-dependence} in a given context~\cite{mascot}. The authors note that a 3-bit counter would need about 1,625 predictions to decay to zero, which motivates recording non-dependences explicitly rather than waiting for confidence to drop.
+
+\subsubsection{Structure} MASCOT has eight 4-way set-associative tables with 512 entries each, indexed and tagged with the folded load PC and 0, 2, 4, 8, 16, 32, 64 or 128 branches of history. Each conditional branch contributes its direction and each indirect target contributes 5 bits~\cite{mascot}. Table~\ref{tab:entries} compares its 28-bit entries with those of NoSQ and PHAST. A distance of 0 encodes a non-dependence, and if no table matches, the base prediction is non-dependence. The total size is about 14\,KiB, excluding logic. Figure~\ref{fig:mascot} illustrates the three-way prediction.
+
+\begin{table}[t]
+\caption{Entry formats of distance-based predictors (bits)}
+\label{tab:entries}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}YL{1.25cm}L{1.25cm}L{1.35cm}@{}}
+\toprule
+Field & NoSQ~\cite{nosq} & PHAST~\cite{phast} & MASCOT~\cite{mascot} \\
+\midrule
+Tag & 22 & 16 & 16 \\
+Store distance & 6 & 7 & 7 (0 = none) \\
+Confidence & 7 & 4 & 3 (usefulness) \\
+Bypass confidence & -- & -- & 2 \\
+Other & shift 3, size 2 & LRU 2 & -- \\
+\midrule
+Tables $\times$ entries & 2 $\times$ 1K & 8 $\times$ 512 & 8 $\times$ 512 \\
+Storage & 10\,KB & 14.5\,KB & $\approx$14\,KiB \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, >=Stealth,
+  t/.style={draw, minimum width=0.62cm, minimum height=0.95cm, inner sep=0pt, align=center}]
+\node[draw, rounded corners=1pt, align=center, text width=1.35cm] (in) at (0,0) {load PC\\$\oplus$ global\\branch history};
+\foreach \i/\h in {0/0,1/2,2/4,3/8,4/16,5/32,6/64,7/128} {
+  \node[t] (T\i) at (1.6+0.72*\i,0) {T$_{\i}$\\[1pt]{\tiny h=\h}};
+}
+\draw[->] (in.east) -- (T0.west);
+\node[draw, rounded corners=1pt, align=center, text width=3.4cm] (sel) at (4.1,-1.35) {longest-history hit $\rightarrow$ \{distance, usefulness, bypass\}};
+\foreach \i in {0,...,7} { \draw[->] (T\i.south) -- (T\i.south |- sel.north); }
+\node[draw, fill=black!6, rounded corners=1pt, align=center, text width=1.25cm] (nd) at (1.7,-2.45) {No dep.:\\issue now};
+\node[draw, fill=black!6, rounded corners=1pt, align=center, text width=1.25cm] (md) at (4.1,-2.45) {MDP: wait\\for store $d$};
+\node[draw, fill=black!6, rounded corners=1pt, align=center, text width=1.25cm] (sm) at (6.5,-2.45) {SMB: forward\\store $d$ data};
+\draw[->] (sel) -- node[left, font=\tiny] {$d{=}0$ / miss} (nd);
+\draw[->] (sel) -- node[right, font=\tiny] {$d{>}0$} (md);
+\draw[->] (sel) -- node[right, font=\tiny] {both saturated} (sm);
+\end{tikzpicture}
+\caption{MASCOT~\cite{mascot}: eight tagged tables produce a single three-way prediction. Entries with distance 0 record context-dependent non-dependences.}
+\label{fig:mascot}
+\end{figure}
+
+\subsubsection{Prediction} A dependence is predicted whenever the distance is nonzero. A bypass is predicted only when both the usefulness and the bypass counters are saturated~\cite{mascot}, which keeps SMB conservative since a wrong bypass forces a squash.
+
+\subsubsection{Allocation} Entries are allocated on mispredictions in a table with longer history than the one that provided the prediction, in three cases~\cite{mascot}: (1) no dependence was predicted but one occurred, in which case a dependent entry with the correct distance is allocated; (2) a dependence on one store was predicted but a different store conflicted, in which case the correct distance is allocated; and (3) a dependence was predicted but no conflict occurred, in which case a non-dependent entry is allocated. New dependent entries start with a usefulness of 6 and non-dependent entries with 2. If allocation fails in one table, the next longer table is tried, and only the four entries in the failing set have their usefulness decremented.
+
+\subsubsection{Update} At commit, a correct dependence increments usefulness and an incorrect one decrements it; a correct bypass increments the bypass counter and an incorrect one resets it to 0. Only entries with usefulness 0 can be evicted~\cite{mascot}.
+
+\subsubsection{Evaluation} On a Golden Cove-like core (512-entry ROB) running SPEC CPU2017 rate in the same infrastructure as PHAST~\cite{mascot}, MASCOT with MDP and SMB outperforms perfect MDP (without SMB) by 1.0\%, PHAST by 1.9\% and NoSQ by 4.9\%, with a peak of 26.4\% over PHAST on one \texttt{perlbench} input. Used for MDP only, it outperforms Store Sets by 6.2\%. False dependences fall by 91\% relative to PHAST, over 80\% of predictions are non-dependences, and an ablation without non-dependence entries suffers more than 12$\times$ the false dependences~\cite{mascot}.
+
+\subsubsection{MASCOT-OPT} A tuned variant uses non-uniform table sizes (from 1024 entries in the shortest-history table down to 128 in the longest) and tag sizes; with tags reduced by a further 4 bits it loses only 0.13\% performance while shrinking storage by about 27.7\% to 10.1\,KiB~\cite{mascot}.
+
+\subsubsection{Limitations} MASCOT bypasses only between accesses to the same address, does not model vector units, and reports no energy evaluation; gains vary strongly by application, and perfect MDP with SMB remains 1.0\% ahead~\cite{mascot}.

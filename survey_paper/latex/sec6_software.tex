@@ -1,0 +1,69 @@
+\section{Software-Assisted Prediction}
+\label{sec:software}
+
+The predictors so far are purely hardware structures that must learn every load's behavior at run time. Compilers solve a closely related problem, memory dependence and alias analysis, when they optimize code. This section reviews two works by Panayi \emph{et al.} that use the compiler or a profile to tell the hardware which loads do \emph{not} need a prediction.
+
+\subsection{Static-Analysis Labels for Independent Loads}
+\label{sec:pnd}
+
+\subsubsection{Motivation} Every load looks up the MDP, including loads that can never depend on an in-flight store. In Store Sets as implemented in gem5, the SSIT is indexed by PC, so these \emph{trivial} queries collide with entries of dependent loads and create false dependences~\cite{panayi24}. Panayi \emph{et al.} propose to resolve trivial queries at compile time so that the MDP handles only the hard ones. They note that previous compiler-based approaches achieved higher accuracy only at the cost of a hard reliance on the compiler, whereas their approach supplements the existing hardware predictor~\cite{panayi24}.
+
+\subsubsection{Analysis} An LLVM~16 pass examines loops and loop nests. For each load, it checks every store and call in the nest using LLVM's standard dependence and alias analysis (with mod/ref information for calls); no new analysis is introduced. A load is marked \emph{predict no dependency} (PND) if no store or call in its loop nest could alias it~\cite{panayi24}. Dependences outside the loop nest are not considered, so two adjacent loops that are in the same window at the same time can cause repeated violations.
+
+\subsubsection{Communicating the label} The label is carried as metadata through code generation, and a pass in the AArch64 back end replaces the load with a new opcode that behaves like a regular load but tells the processor to skip the MDP lookup. If a labeled load causes a violation, it is detected and rolled back as usual, but no entry is written to the MDP~\cite{panayi24}. No additional hardware or instruction bandwidth is required, beyond decoding the new opcodes and checking a flag in the out-of-order components.
+
+\subsubsection{Evaluation} Using gem5 v22 with the O3 CPU, the C/C++ subset of SPEC CPU2017 and three core sizes with Store Sets tables of 32 to 256 entries~\cite{panayi24}, the labels reduce MDP lookups by 13\% on average and up to 62\%. The geometric-mean gain is up to 0.7\%, with individual gains up to 3.8\% (\texttt{625.x264\_s} and \texttt{641.leela\_s} on the small core), mainly from fewer false dependences caused by SSIT collisions; the gains shrink as the MDP grows~\cite{panayi24}.
+
+\subsubsection{Limitations} The authors caution that the gain on \texttt{x264} may reflect gem5-specific behavior and that the core configurations are scaled from gem5 defaults~\cite{panayi24}. Because the analysis must be sound, it labels only loads that are provably independent within a loop nest; the authors suggest more aggressive analyses and evaluation with predictors such as PHAST, where skipping multi-table lookups could save power.
+
+% Comparison table: defined here so it floats to the top of the last page
+\begin{table*}[t]
+\caption{Comparison of predictor organization}
+\label{tab:compare}
+\centering\footnotesize
+\begin{tabularx}{\textwidth}{@{}L{2.5cm}L{2.75cm}L{2.85cm}YL{2.9cm}@{}}
+\toprule
+Work & Predicts & Context & Main structures & Training \\
+\midrule
+Store Sets~\cite{storesets} & Store set to wait on & Load and store PCs & 4K-entry SSIT, 128-entry LFST & On violation; set merging; clearing every 1M cycles \\
+Cloaking \& bypassing~\cite{cloaking99} & Synonym and value & Load and store PCs & DDT, 4K DPNT, 1K SF, 128-entry SRT & On RAW detection; adaptive predictor \\
+NoSQ~\cite{nosq} & Bypass or not; store distance & Load PC and 8 bits of branch/call history & Two 1K-entry tables (10\,KB); SRQ; T-SSBF & On re-execution mismatch \\
+PHAST~\cite{phast} & Store distance & Divergent branches between store and load (0--32) & 8 tables $\times$ 512 entries (14.5\,KB) & At commit; history length $N{+}1$ \\
+Static labels~\cite{panayi24} & Whether to skip the MDP & Loop-nest alias analysis & Opcode label; no added tables & Offline (LLVM pass) \\
+MASCOT~\cite{mascot} & No dep.\ / dep.\ / bypass & Global history of 0--128 branches & 8 tables $\times$ 512 entries ($\approx$14\,KiB; 10.1\,KiB OPT) & At commit; allocates non-dependences \\
+PG-MDP~\cite{pgmdp} & Whether to skip the MDP & Per-load profile & Opcode label; no added tables & Offline (profiling run) \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{PG-MDP: Profile-Guided Memory Dependence Prediction}
+\label{sec:pgmdp}
+
+\subsubsection{Motivation} PG-MDP~\cite{pgmdp} targets \emph{area-constrained} cores with little space for MDP tables, where independent loads share entries with unrelated loads and cause many false dependences. Rather than enlarging the predictor, the authors argue that \emph{shrinking its working set} can be as effective~\cite{pgmdp}.
+
+\subsubsection{Mechanism} PG-MDP replaces the sound static analysis of the earlier work with profiling. A profiling run tracks, for each load, the minimum store distance to the most recent store to a matching address; loads whose distance is infinite or large in at least 95\% of their executions are considered consistently memory-independent and are labeled through their opcode at recompilation, so no extra instruction bandwidth is needed~\cite{pgmdp}. At dispatch, labeled loads skip the MDP lookup and issue as soon as possible, which removes them from the predictor's working set. If a labeled load turns out to be dependent, it is handled by the normal rollback and no new predictor entry is installed. Figure~\ref{fig:pgmdp} summarizes the flow.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, >=Stealth,
+  b/.style={draw, rounded corners=1pt, align=center, inner sep=2pt, minimum height=0.55cm}]
+\node[b, text width=1.3cm] (prof) at (0,0) {Profiling run: min.\ store distance per load};
+\node[b, text width=1.3cm] (lab) at (2.05,0) {Label loads independent in $\ge$95\% of runs};
+\node[b, text width=1.2cm] (bin) at (4.05,0) {Recompile with label opcodes};
+\node[b, text width=1.05cm] (disp) at (6.05,0) {Dispatch};
+\node[b, text width=1.45cm, fill=black!6] (ask) at (4.9,-1.35) {Unlabeled load:\\query MDP};
+\node[b, text width=1.45cm, fill=black!6] (skip) at (7.2,-1.35) {Labeled load:\\skip MDP, issue ASAP};
+\node[b, text width=3.3cm] (lsq) at (6.05,-2.45) {Violation: normal rollback; no MDP entry for labeled loads};
+\draw[->] (prof) -- (lab); \draw[->] (lab) -- (bin); \draw[->] (bin) -- (disp);
+\draw[->] (disp) -- (ask); \draw[->] (disp) -- (skip);
+\draw[->] (ask) -- (lsq); \draw[->] (skip) -- (lsq);
+\end{tikzpicture}
+\caption{PG-MDP~\cite{pgmdp}. Profile-identified independent loads carry an opcode label and skip the MDP, so its few entries serve loads that actually have dependences.}
+\label{fig:pgmdp}
+\end{figure}
+
+\subsubsection{Evaluation} On SPEC CPU2017 intspeed with a small simulated core and a Store Sets-like baseline of 64 to 1024 entries~\cite{pgmdp}, PG-MDP reduces MDP queries by 79\% and false dependences by 77\%, and improves geometric-mean IPC by 1.47\%, bringing a small predictor within 0.5\% of one with 16$\times$ the entries, at no area cost. On a large core with PHAST-like predictors, it reduces queries, and hence power, without loss of performance~\cite{pgmdp}.
+
+\subsubsection{Comparison with static labels} Profiling can label loads that are independent in practice even when alias analysis cannot prove it, so PG-MDP removes far more queries than static labels (79\% versus 13\% on average~\cite{pgmdp,panayi24}). The trade-off is soundness: a profiled label can be wrong for unseen inputs, although the resulting extra violations were minor in absolute terms~\cite{pgmdp}.
+
+\subsubsection{Limitations} Opcode space for labels may be scarce in ISAs such as x86, and the profiling thresholds are simple; the authors suggest per-workload thresholds and support for runtime-compiled code as future work~\cite{pgmdp}.

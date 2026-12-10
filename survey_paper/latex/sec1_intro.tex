@@ -1,0 +1,59 @@
+\noindent\textbf{\textit{Abstract}---Out-of-order (OoO) processors gain much of their performance by executing loads before older stores whose addresses are still unknown. Deciding whether such a load may safely issue, and which store it should wait for, is the problem of \emph{memory dependence prediction} (MDP). A load that issues too early reads a stale value and forces a costly pipeline squash, whereas a load that waits needlessly on an unrelated store (a \emph{false dependence}) serializes independent work. Once the producer store of a load can be predicted, the same prediction can also be used to deliver the store's value directly to the load, which is known as \emph{speculative memory bypassing} (SMB). The cost of both kinds of misprediction grows with the instruction window, and the predictors must work within tight latency and area budgets. In this paper, we present a survey of techniques for MDP that traces its evolution over almost three decades, from Store Sets, through speculative memory cloaking and bypassing and NoSQ, to the context-sensitive PHAST and MASCOT predictors and to compiler- and profile-assisted approaches such as PG-MDP. We organize these techniques into synchronization-based, communication-based, context-sensitive and software-assisted approaches to underscore their differences and similarities. We believe this paper will be useful for computer architects and students, and will spark further research in this area.}
+
+\vspace{4pt}
+\noindent\textbf{\textit{Index Terms}---Memory dependence prediction, memory disambiguation, store sets, speculative memory bypassing, store-to-load forwarding, load scheduling, out-of-order execution, profile-guided optimization.}
+
+\section{Introduction}
+\label{sec:intro}
+
+Out-of-order processors keep hundreds of instructions in flight and rely on speculation to find independent work. Branch prediction decides \emph{which} instructions enter the window; a second form of speculation decides \emph{when} memory instructions inside the window may execute. A load may read its value from the cache or from an older in-flight store, but the processor cannot know which until all older store addresses are known. If every load waits, much of the parallelism of out-of-order execution is lost; if no load waits, some loads read stale data and the pipeline must be squashed. The memory dependence predictor arbitrates between these extremes.
+
+Chrysos and Emer showed that this decision can be made dynamically and selectively: by learning from past memory-order violations which loads depend on which stores, their Store Sets predictor achieved near-optimal performance compared to a scheduler with perfect knowledge of memory dependences~\cite{storesets}. Store Sets is still the standard reference point for MDP research and the default predictor in open-source simulators~\cite{panayi24}.
+
+\begin{figure}[b]
+\centering
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+\draw[->, thick] (0,0) -- (8.4,0);
+\foreach \x/\y/\t/\p in {0.5/1998/{Store Sets \cite{storesets}}/above, 1.55/1999/{Cloaking \& bypassing \cite{cloaking99}}/below, 2.8/2006/{NoSQ \cite{nosq}}/above, 4.45/2024/{PHAST \cite{phast}}/below, 5.5/2024/{Static-analysis labels \cite{panayi24}}/above, 6.65/2025/{MASCOT \cite{mascot}}/below, 7.8/2026/{PG-MDP \cite{pgmdp}}/above} {
+  \fill (\x,0) circle (1.5pt);
+  \ifthenelse{\equal{\p}{above}}{
+    \draw (\x,0) -- (\x,0.42);
+    \node[above, align=center, text width=1.3cm, inner sep=1pt] at (\x,0.42) {\t\\[-1pt]\textbf{\y}};
+  }{
+    \draw (\x,0) -- (\x,-0.42);
+    \node[below, align=center, text width=1.3cm, inner sep=1pt] at (\x,-0.42) {\textbf{\y}\\[-1pt]\t};
+  }
+}
+\end{tikzpicture}
+\caption{Key techniques discussed in this survey, in chronological order.}
+\label{fig:timeline}
+\end{figure}
+
+The importance of MDP has grown with window size: Kim and Ros report that the gap between Store Sets and an ideal predictor grows from about 1.8\% on a Nehalem-like core to 6.0\% on an Alder Lake-like core~\cite{phast}. Two other lines of work have broadened MDP's role. A predicted dependence can \emph{communicate} a value rather than only order two instructions, as in cloaking and bypassing~\cite{cloaking99}, NoSQ~\cite{nosq} and MASCOT~\cite{mascot}; and static analysis~\cite{panayi24} or profiling~\cite{pgmdp} can identify loads that never need a prediction.
+
+\textbf{Contributions:} In this paper, we present a survey of techniques for memory dependence prediction. Figure~\ref{fig:timeline} shows the key techniques discussed, in chronological order. Figure~\ref{fig:org} shows the organization of the paper. Section~\ref{sec:background} introduces the terminology, the policies a processor can use for loads with unresolved older stores, the common memory dependence patterns and the challenges in designing MDPs. Section~\ref{sec:sync} discusses synchronization-based prediction with Store Sets~\cite{storesets}. Section~\ref{sec:comm} discusses predictors that communicate values: speculative memory cloaking and bypassing~\cite{cloaking99} and NoSQ~\cite{nosq}. Section~\ref{sec:context} discusses context-sensitive predictors that use branch history: PHAST~\cite{phast} and MASCOT~\cite{mascot}. Section~\ref{sec:software} discusses software-assisted prediction: static-analysis labels~\cite{panayi24} and PG-MDP~\cite{pgmdp}. Section~\ref{sec:compare} compares the techniques side by side, and Section~\ref{sec:conclusion} concludes the paper with a discussion of future challenges.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=1.5pt, align=left, font=\scriptsize, inner sep=2.5pt, text width=3.95cm},
+  hdr/.style={draw, fill=black!8, rounded corners=1.5pt, align=left, font=\scriptsize\bfseries, inner sep=2.5pt, text width=3.95cm}]
+\node[hdr] (a) {\S\ref{sec:background} Background and motivation};
+\node[box, below=1pt of a] (a1) {Terms; concepts; dependence patterns; policies; challenges};
+\node[hdr, below=4pt of a1] (b) {\S\ref{sec:sync} Synchronization-based MDP};
+\node[box, below=1pt of b] (b1) {Store Sets: structures, training, limitations};
+\node[hdr, below=4pt of b1] (c) {\S\ref{sec:comm} Speculative communication};
+\node[box, below=1pt of c] (c1) {Memory cloaking and bypassing; NoSQ};
+\node[hdr, right=0.25cm of a] (d) {\S\ref{sec:context} Context-sensitive MDP};
+\node[box, below=1pt of d] (d1) {PHAST; MASCOT};
+\node[hdr, below=4pt of d1] (e) {\S\ref{sec:software} Software-assisted MDP};
+\node[box, below=1pt of e] (e1) {Static-analysis labels; PG-MDP};
+\node[hdr, below=4pt of e1] (f) {\S\ref{sec:compare}--\ref{sec:conclusion} Comparison and outlook};
+\node[box, below=1pt of f] (f1) {Structures; methodology; results; future challenges};
+\end{tikzpicture}
+\caption{Organization of the paper.}
+\label{fig:org}
+\end{figure}
+
+\textbf{Scope:} We focus on representative techniques for single-threaded out-of-order cores, each marking a distinct step in the development of MDP. Since the original studies use different simulators, ISAs, processors and benchmarks, their results cannot be compared directly and should be read in the context of each study's methodology.
+

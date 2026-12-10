@@ -1,0 +1,95 @@
+\section{Speculative Memory Communication}
+\label{sec:comm}
+
+A synchronizing predictor still sends the value through memory: the store writes the SQ, the load searches it, and only then can the load's consumers execute. If the predictor already knows which store a load depends on, the value can be delivered directly. This section reviews two works that use dependence prediction to \emph{communicate} values.
+
+\subsection{Speculative Memory Cloaking and Bypassing}
+\label{sec:cloaking}
+
+Moshovos and Sohi~\cite{cloaking99} view memory as an inter-operation communication agent. In conventional processors, a store and a load communicate implicitly through an address: both must compute the address before the value can flow. Cloaking dynamically converts this implicit communication into an explicit, albeit speculative, form by using dependence prediction to link loads and stores directly. The authors motivate the approach with a traffic analysis of SPEC95: about 50\% of integer loads and about 20\% of floating-point loads read a value written by a store with a store distance below 128, whereas floating-point programs are dominated by long loops with little communication~\cite{cloaking99}.
+
+\subsubsection{Structures} Table~\ref{tab:cloakstruct} lists the four structures, and Fig.~\ref{fig:cloaking} shows how they interact. The \emph{dependence detection table} (DDT) records recently stored addresses and the PC of the last store to each. The \emph{dependence prediction and naming table} (DPNT), indexed by PC, holds a predictor and a dependence tag for each static load and store. The \emph{synonym file} (SF) holds the values communicated through each synonym, and the \emph{synonym rename table} (SRT) maps synonyms of uncommitted stores to reservation stations~\cite{cloaking99}.
+
+\begin{table}[t]
+\caption{Structures used by cloaking~\cite{cloaking99}}
+\label{tab:cloakstruct}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}L{0.9cm}L{2.5cm}Y@{}}
+\toprule
+Table & Fields & Size in timing runs \\
+\midrule
+DDT & Data address, store PC, valid & 128 words, fully associative \\
+DPNT & PC, predictor, dependence tag, valid & 4K entries, 2-way \\
+SF & Name, value, full/empty, valid & 1K entries, 2-way \\
+SRT & Synonym, reservation station tag, valid & 128 entries \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Detection, naming and cloaking} When a load executes and its address matches a DDT entry, a RAW dependence between the two static instructions has been detected, and DPNT entries are allocated for both with a common tag. On later executions, a store that hits in the DPNT creates a new version of the synonym and deposits its value under that name; a load that hits in the DPNT derives the same synonym, reads the value and passes it to its consumers speculatively~\cite{cloaking99}. The synonym is a per-dependence name, not a data address. Dependences that share a producer or a consumer receive a common synonym; when two existing synonyms conflict, the smaller one is assigned to both instructions, following the rule used by Store Sets, which the authors found nearly as accurate as a full merge~\cite{cloaking99}. Overlapping instances of the same static dependence, as in \texttt{a[i] = a[i-2] + x}, are not handled.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, >=Stealth,
+  blk/.style={draw, rounded corners=1pt, minimum height=0.55cm, align=center, inner sep=2pt}]
+\node[blk, text width=1.6cm] (ddt) at (0,1.9) {DDT\\(addr, store PC)};
+\node[blk, text width=1.6cm] (dpnt) at (2.75,1.9) {DPNT\\(PC $\rightarrow$ tag)};
+\node[blk, text width=1.6cm] (sf) at (5.6,1.9) {SF / SRT\\(synonym $\rightarrow$ value)};
+\node[blk, text width=1.45cm, fill=black!6] (st) at (1.4,0.55) {store\\(PC$_s$, data)};
+\node[blk, text width=1.45cm, fill=black!6] (ld) at (4.2,0.55) {load (PC$_l$)};
+\node[blk, text width=1.2cm] (use) at (6.65,0.55) {consumers};
+\draw[->, dashed] (ddt) -- node[above, font=\tiny] {RAW detected} (dpnt);
+\draw[->] (st) -- node[left, font=\tiny, pos=0.35] {lookup} (dpnt);
+\draw[->] (st.north east) to[bend left=12] node[above, font=\tiny, pos=0.6] {deposit} (sf.south west);
+\draw[->] (ld) -- node[right, font=\tiny, pos=0.3] {lookup} (dpnt);
+\draw[->] (sf.south) -- node[right, font=\tiny] {cloaked value} (use.north);
+\draw[->, densely dotted, thick] (st.south) to[bend right=22] node[below, font=\tiny] {bypassing: DEF linked directly to USE} (use.south);
+\end{tikzpicture}
+\caption{Speculative memory cloaking and bypassing~\cite{cloaking99}. Detected RAW pairs receive a common synonym; stores deposit values under the synonym and predicted-dependent loads read them. Bypassing links the store's data producer directly to the load's consumers.}
+\label{fig:cloaking}
+\end{figure}
+
+\subsubsection{Bypassing} Cloaking still routes the value through the synonym file. Bypassing goes further when both the store and the load are in the instruction window: the store records the name of its source register in the SRT, and the load passes that name to its consumer as a speculative tag, so the consumer can read the value directly from the instruction that produced it. A DEF--store--load--USE chain is converted into a DEF--USE chain~\cite{cloaking99}. Verification still uses the memory name space.
+
+\subsubsection{Verification and recovery} Speculative values are verified when the load accesses memory. The authors evaluated two recovery models. \emph{Squash invalidation}, which re-executes everything after the mis-speculated instruction, caused average slowdowns of 5.63\% for integer and 1.59\% for floating-point programs, because it flushes large parts of a full window. \emph{Selective invalidation}, which re-executes only dependent instructions, produced average speedups of 4.28\% (integer) and 3.20\% (floating point), with no benchmark slowed down, and performed nearly identically to an oracle that avoids incorrect predictions~\cite{cloaking99}. The result shows that the value of speculative communication depends as much on recovery cost as on prediction accuracy.
+
+\subsubsection{Evaluation} On SPEC95 and an 8-way core with a 128-entry window and naive speculation as the baseline~\cite{cloaking99}, an adaptive predictor supplied a correct value for about 40--45\% of integer loads and 19\% of floating-point loads, while giving an incorrect value to only about 0.60\% and 0.12\% of loads. A 4K-entry DPNT with a 1K-entry SF performed essentially the same as unlimited tables~\cite{cloaking99}.
+
+\subsubsection{Limitations} The benefits are limited by control prediction accuracy, squash recovery can cause slowdowns, greedy synonym merging can join unrelated dependences, and only single-producer loads were considered~\cite{cloaking99}. The authors expected the benefits to grow with larger windows, which later work on NoSQ and MASCOT supports.
+
+\subsection{NoSQ: Store-Load Communication Without a Store Queue}
+\label{sec:nosq}
+
+Sha, Martin and Roth~\cite{nosq} observed that earlier designs used SMB opportunistically, as a lower-latency complement to conventional store-queue forwarding. NoSQ instead uses SMB as a \emph{replacement} for the store queue: all in-flight store--load communication is performed by bypassing, so the core needs no associative SQ and stores never execute in the out-of-order engine. The result is a simple, fast datapath without store-load forwarding hardware~\cite{nosq}.
+
+\subsubsection{Store handling} After rename, stores are marked complete and wait to commit; the commit pipeline reads their base and data registers, computes their addresses and writes the cache. A small store register queue (SRQ), indexed by the low bits of a store sequence number (SSN), holds only the physical register tag of each store's data and is accessed at rename rather than at execute~\cite{nosq}.
+
+\subsubsection{Bypassing predictor} NoSQ's predictor determines, for each dynamic load, whether it will bypass and the identity of the communicating store. It consists of two parallel 1K-entry, 4-way tables: a path-insensitive table indexed by the load PC, and a path-sensitive table indexed by the load PC XORed with 8 bits of branch and call history, which is used when both tables hit. Each entry holds a 6-bit store distance, a 3-bit shift amount, a 2-bit store size, a 7-bit confidence counter and a 22-bit tag, for 10\,KB in total~\cite{nosq}. The predicted distance is converted to an SSN by subtracting it from the SSN at rename.
+
+\subsubsection{Bypass mechanism} At rename, the load's destination register is mapped to the physical register holding the predicted store's data, and the load itself is not dispatched (Fig.~\ref{fig:nosq}). Bypassing happens only if the predicted store is still in flight and confidence is high. If confidence is low, the load is \emph{delayed} until the predicted store commits rather than bypassing. Partial-word communication is handled by replacing the load with a speculative shift-and-mask instruction whose shift amount is learned by the predictor~\cite{nosq}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, >=Stealth,
+  b/.style={draw, rounded corners=1pt, align=center, inner sep=2pt, minimum height=0.55cm}]
+\node[b, text width=1.5cm] (pred) at (0,0) {Bypass predictor\\(PC, PC$\oplus$hist)};
+\node[b, text width=1.4cm] (srq) at (2.4,0) {SRQ[SSN]\\data reg tag};
+\node[b, text width=1.45cm] (rat) at (4.75,0) {RAT[ld.dst] $\leftarrow$ store data reg};
+\node[b, text width=1.1cm, fill=black!6] (use) at (6.95,0) {consumers read reg};
+\draw[->] (pred) -- node[above, font=\tiny] {distance} (srq);
+\draw[->] (srq) -- (rat);
+\draw[->] (rat) -- (use);
+\node[b, text width=3.5cm] (ver) at (2.4,-1.25) {Commit: in-order load re-execution, filtered by SVW (T-SSBF)};
+\node[b, text width=2.4cm] (fl) at (6.0,-1.25) {Mismatch: flush and train predictor};
+\draw[->] (ver) -- (fl);
+\draw[->, dashed] (rat.south) -- (ver.north east);
+\end{tikzpicture}
+\caption{NoSQ~\cite{nosq}. A predicted-bypassing load is renamed to the predicted store's data register and never dispatched; all loads are verified in order before commit.}
+\label{fig:nosq}
+\end{figure}
+
+\subsubsection{Verification} Without an SQ, correctness is checked in the back end by in-order load re-execution filtered by a store vulnerability window (SVW) mechanism, implemented with a 128-entry, 4-way tagged structure (T-SSBF) of 1\,KB. Non-bypassing loads use an inequality test and bypassing loads an equality test. Only about 0.7\% of loads are re-executed~\cite{nosq}. A value mismatch flushes the pipeline and trains the predictor. Three kinds of misprediction are possible: a load should have bypassed but did not, a load bypassed but should not have, or a load bypassed from the wrong store~\cite{nosq}.
+
+\subsubsection{Evaluation} On a 4-wide Alpha core with a 128-entry ROB running SPEC2000 and MediaBench, against a 24-entry SQ with Store Sets~\cite{nosq}, the predictor was over 99.8\% accurate. NoSQ outperformed the conventional design by about 2\% on average and reduced data-cache reads by about 9\%; with a 256-entry window and an unchanged predictor, the gain fell to about 1\%~\cite{nosq}.
+
+\subsubsection{Limitations} NoSQ is more speculative than a conventional design and lengthens the back-end pipeline from 6 to 8 stages. Physical registers must be reference-counted because they can be shared, long path-dependent patterns can defeat the predictor, and over-delaying hurts some benchmarks~\cite{nosq}. NoSQ is nonetheless an important baseline: its path-sensitive, distance-based predictor anticipates PHAST and MASCOT, which outperform it by 1.29\% and 4.9\%, respectively, on modern cores~\cite{phast,mascot}.

@@ -1,0 +1,204 @@
+\section{Background and Motivation}
+\label{sec:background}
+
+\subsection{Useful Terms}
+\label{sec:terms}
+
+Out-of-order (OoO) execution: Executing instructions outside program order when dependencies and available resources permit.
+
+Instruction-level parallelism (ILP): Opportunities to overlap the execution of independent instructions.
+
+Loads and stores: Instructions that read and write memory, respectively.
+
+Program order and instruction age: The ordering of instructions in the program; \emph{older} instructions precede \emph{younger} instructions.
+
+In-flight instructions: Instructions whose processing overlaps within the processor and whose execution or completion remains pending.
+
+Effective-address calculation: Computing the memory location accessed by a load or store.
+
+Memory dependence / read-after-write (RAW) dependence: A relationship in which a load must obtain data written by an older store.
+
+Memory disambiguation: Determining whether memory operations access overlapping locations and require ordering.
+
+Instruction scheduling and issue: Deciding when instructions may begin execution, considering operands, dependencies, and resources.
+
+Memory dependence prediction (MDP): Predicting a load's relationship with older stores before complete address-based information is available.
+
+Memory dependence predictor: A PC-indexed table that predicts which older store, if any, a load must wait for.
+
+Speculative execution: Executing using a predicted relationship before that prediction has been verified.
+
+Dependence history: Previously observed load--store relationships used to predict subsequent behavior.
+
+Speculation verification: Checking whether execution based on a prediction produced a valid ordering or correct value.
+
+Memory-order violation: Incorrectly executing a load ahead of an older store whose data the load should observe.
+
+False dependence: A load that is made to wait for a store on which it does not actually depend. A false dependence costs performance but not correctness~\cite{storesets}.
+
+Misprediction recovery: Correcting unsuccessful speculation through mechanisms such as re-execution or rollback.
+
+Memory communication latency: The delay involved in delivering stored data to a load and ultimately to instructions consuming its result.
+
+\subsection{Key Concepts}
+\label{sec:concepts}
+
+The terms above describe the problem; the concepts below are the mechanisms and ideas on which MDP techniques build. We first list the hardware mechanisms that all MDPs rely on, and then the main concepts introduced by the techniques discussed in this paper.
+
+Load/store queue (LSQ): In-flight memory instructions are tracked in program order in a load queue (LQ) and a store queue (SQ). A store writes the cache only when it commits. When a load executes, it searches the SQ for older stores to the same address.
+
+Store-to-load forwarding: If the SQ search finds an older store to the same address whose data is available, the load takes its value from the youngest such store rather than from the cache.
+
+Unresolved store: An older store whose address has not yet been computed. A load that is ready to issue while older stores are unresolved cannot know whether it depends on them.
+
+Consequence of a violation: When a load issues before an older store on which it truly depends and reads a stale value, the load and all younger instructions must be squashed and re-executed. We use the terms violation and mis-speculation interchangeably.
+
+Figure~\ref{fig:pipeline} shows where the memory dependence predictor sits in an OoO pipeline. It is consulted at rename and dispatch using the load PC and, in context-sensitive designs, branch history~\cite{nosq,phast,mascot}, and it tells the issue logic to issue the load freely, wait for the last store of a predicted store set~\cite{storesets}, or wait for the store at a predicted distance~\cite{nosq,phast,mascot}. A wrong prediction affects only performance, because the load queue search still detects any violation, squashes younger instructions and trains the predictor~\cite{storesets}; NoSQ performs the same check by in-order load re-execution~\cite{nosq}. This safety net allows the predictor to be small and tolerant of aliasing.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize,
+  box/.style={draw=ink, rounded corners=2pt, fill=paper, minimum height=7mm, minimum width=12mm, align=center, inner sep=2pt},
+  hot/.style={box, fill=amber!25, draw=amber!80!black},
+  arr/.style={-{Stealth[length=2mm]}, thick, color=ink}]
+\node[box] (fe) at (0,0) {Fetch /\\Decode};
+\node[box] (rn) at (1.85,0) {Rename /\\Dispatch};
+\node[box] (iq) at (3.75,0) {Issue\\queue};
+\node[box] (lsq) at (5.55,0) {LQ / SQ};
+\node[hot] (mdp) at (2.8,-1.75) {Memory dependence\\predictor};
+\node[box] (dc) at (5.55,-1.75) {L1 D-cache};
+\draw[arr] (fe) -- (rn);
+\draw[arr] (rn) -- (iq);
+\draw[arr] (iq) -- (lsq);
+\draw[arr] (lsq) -- (dc);
+\draw[arr, color=amber!80!black] (rn.south) -- node[left, font=\scriptsize, align=right, text=ink] {load PC\\(+ history)} (rn.south |- mdp.north);
+\draw[arr, color=amber!80!black] (iq.south |- mdp.north) -- node[right, font=\scriptsize, align=left, text=ink] {wait for: none /\\store / distance} (iq.south);
+\draw[arr, color=brick, dashed] (lsq.north) to[bend right=30] node[above, font=\scriptsize, text=brick] {store finds younger executed load: violation $\rightarrow$ squash \& train} (rn.north);
+\end{tikzpicture}
+\caption{Where memory dependence prediction sits in an OoO pipeline. The predictor is indexed at dispatch and constrains when a load may issue; the store-address search of the load queue detects violations, which squash younger instructions and train the predictor.}
+\label{fig:pipeline}
+\end{figure}
+
+Blind versus selective speculation: Blind speculation issues every load as soon as its operands are ready; selective speculation predicts which loads are likely to mis-speculate and delays only those~\cite{storesets,cloaking99}. All of the predictors discussed in this paper are forms of selective speculation.
+
+Temporal locality of dependences: Memory dependences tend to repeat: a store--load pair that has conflicted is likely to conflict again soon, so a small PC-indexed table trained on past violations can predict future ones~\cite{storesets}. This property underlies every dynamic MDP.
+
+Synchronization: Instead of waiting for all older stores, a predicted-dependent load waits only for the specific store, or the last store of the store set, that it is predicted to depend on~\cite{storesets}.
+
+Store set: The set of all stores on which a load has ever been found to depend. Stores in the same set are ordered among themselves, so a load needs to wait only for the last fetched store of its set; sets are merged when a load and a store from different sets conflict, and the predictor is cleared periodically to forget stale dependences~\cite{storesets}.
+
+Store distance: The position of the conflicting store counted back from the youngest store at the time the load is renamed. A predicted distance identifies a specific dynamic store~\cite{nosq,phast,mascot}.
+
+Synonym and memory cloaking: A synonym is a name given to a predicted store--load dependence that is independent of the memory address. A store deposits its value under the synonym, and a predicted-dependent load reads it before either address is known; this is called speculative memory cloaking~\cite{cloaking99}.
+
+\begin{table*}[t]
+\caption{Memory dependence patterns and their effect on MDP}
+\label{tab:patterns}
+\centering\small
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\textwidth}{@{}L{3.3cm}L{3.6cm}YL{2.4cm}@{}}
+\toprule
+\textbf{Pattern} & \textbf{Example} & \textbf{Effect on MDP} & \textbf{Addressed by} \\
+\midrule
+P1: Independent load & Most loads; arrays or globals not recently written & Easy, but in small or untagged tables it aliases with dependent loads and inherits false dependences & \cite{mascot,panayi24,pgmdp} \\
+P2: Stable single producer & Spill/reload, stack variables, values passed through memory & Learned after one violation; best bypassing opportunity & \cite{storesets,cloaking99,nosq,mascot} \\
+P3: Multiple producers & Variable written on both arms of an \texttt{if}/\texttt{else} & Pair-based tables need one entry per store--load pair & \cite{storesets} \\
+P4: Multiple consumers & One store read by several loads & Same difficulty as P3 & \cite{storesets} \\
+P5: Path-dependent dependence & Load reads the store only on some control-flow paths & PC-only predictors cause false dependences or violations; dominant error in wide cores & \cite{nosq,phast,mascot} \\
+P6: Loop-carried, varying distance & \texttt{a[i]} reads \texttt{a[i-2]}; dependences change across iterations & Same PC for every instance, so the loop is over-serialized; overlapping instances break naming & Open \cite{storesets,cloaking99} \\
+P7: Data-dependent aliasing & Pointers, hash tables, indirect indices & Neither PC nor path predicts the conflict; compiler cannot prove independence & Open \cite{phast} \\
+P8: Partial-word communication & Byte store followed by word load & Bypassing needs shift and mask, not a plain copy & \cite{nosq} \\
+P9: Long-distance or no in-window communication & FP streaming loops & Store already committed; MDP matters little & \cite{cloaking99} \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+Speculative memory bypassing (SMB): Converting a DEF--store--load--USE chain into a DEF--USE chain, so that the load's consumers receive the value directly from the instruction that produced the store's data~\cite{cloaking99,nosq,mascot}.
+
+Selective invalidation versus squash recovery: After a wrong speculative value, a squash re-executes every younger instruction, whereas selective invalidation re-executes only the instructions that consumed the wrong value; the choice can decide whether speculation helps or hurts~\cite{cloaking99}.
+
+Store-queue-free communication: If all in-flight store--load communication is performed by bypassing, the associative SQ search is no longer needed, and stores can execute at commit~\cite{nosq}.
+
+Load re-execution and filtering: Instead of checking dependences during execution, loads are re-executed in order before commit and their values compared; a filter re-executes only loads that may have been affected by a store, so that very few loads need re-execution~\cite{nosq}.
+
+Confidence and asymmetric costs: Saturating counters estimate how reliable a prediction is. Because a wrong independence prediction or a wrong bypass forces a squash while a wrong dependence only delays a load, predictors use different confidence thresholds for waiting and for bypassing~\cite{cloaking99,nosq,mascot}.
+
+Context: Additional information, typically the global history of recent branch outcomes, used together with the load PC to distinguish dynamic instances of the same static load that behave differently~\cite{nosq,phast,mascot}.
+
+Divergent branches and path-based history length: Conditional branches and indirect jumps are \emph{divergent} because they can change the path. The minimum context that identifies a dependence is the path between the conflicting store and the load, measured as the number of divergent branches between them~\cite{phast}.
+
+TAGE-like organization: Several tagged tables are indexed with the load PC hashed with geometrically increasing history lengths; all tables are searched in parallel and the longest-history match provides the prediction~\cite{phast,mascot}.
+
+Commit-time training: Updating the predictor when instructions commit rather than when a violation is detected, so that only real dependences on executed stores are learned~\cite{phast,mascot}.
+
+Non-dependence entries: Entries that explicitly record that a load does \emph{not} depend on any store in a given context, which lets a context-sensitive predictor remove false dependences instead of waiting for confidence to decay~\cite{mascot}.
+
+Unified MDP and SMB prediction: A single predictor whose outcome is one of no dependence, dependence on a store at distance $d$, or bypass from that store, so that both uses share the same learned context~\cite{mascot}.
+
+Trivial MDP queries: Lookups made by loads that can never depend on an in-flight store. They provide no useful prediction but occupy and pollute predictor entries~\cite{panayi24,pgmdp}.
+
+Compiler and profile labels: A load identified as independent, either provably by static alias analysis~\cite{panayi24} or consistently in a profiling run~\cite{pgmdp}, is encoded with a different opcode so that it skips the MDP lookup; a wrong label is caught by the normal violation check.
+
+Predictor working set: The set of loads that use the predictor at a time. Shrinking it by removing independent loads reduces aliasing in small tables and can be as effective as enlarging the predictor~\cite{pgmdp}.
+
+
+\subsection{Memory Dependence Patterns}
+\label{sec:patterns}
+
+For MDP, the relevant way to classify memory behavior is by how a load relates to the older stores that are in flight with it, rather than by the order in which addresses are accessed (e.g., sequential, strided or random), which matters more for caches and prefetchers. Table~\ref{tab:patterns} lists the main patterns, their effect on a predictor and the techniques that address them.
+
+Figure~\ref{fig:example} illustrates the three cases that an MDP must distinguish. In (a), the load always reads the value of the store, which is both a dependence and a bypassing opportunity. In (b), the load reads the store only on some control-flow paths, so a PC-indexed predictor cannot predict it accurately. In (c), the load never reads the store, but in a small untagged predictor it may share an entry with a dependent load and inherit its dependence. These three cases correspond to patterns P2, P5 and P1 of Table~\ref{tab:patterns}, respectively, and Sections~\ref{sec:comm}, \ref{sec:context} and \ref{sec:software} address them.
+
+These patterns explain much of the evolution traced in this survey. P1 and P2 cover most loads, and P1 loads determine how much predictor capacity remains for harder cases, which is why removing them helps small cores~\cite{pgmdp}. P3 and P4 motivated store sets~\cite{storesets}, and P5, the main source of error in wide cores, is the target of path-based predictors~\cite{phast,mascot}. P6 and P7 remain largely unsolved: \texttt{applu} is the worst case for Store Sets~\cite{storesets}, and PHAST performs poorly on \texttt{502.gcc} and \texttt{541.leela}, whose conflicts depend on data rather than paths~\cite{phast}. Because about 50\% of integer loads but only about 20\% of floating-point loads read a recent store~\cite{cloaking99}, MDP matters most for integer code.
+
+\subsection{Policies for Loads with Unresolved Stores}
+\label{sec:policies}
+
+Table~\ref{tab:policies} summarizes the policies a processor can apply to a load that is ready to issue while older store addresses are unresolved, from never speculating to blind speculation, with a perfect policy as the upper bound. On an eight-issue machine, no speculation slowed some benchmarks by a factor of two or more relative to perfect prediction, while naive speculation caused violations in up to about 7\% of loads, with trap penalties of roughly 12 to 36 cycles~\cite{storesets}. All of the predictors in this survey aim to approach the perfect policy.
+
+\begin{table}[t]
+\caption{Load-issue policies with unresolved older stores}
+\label{tab:policies}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}L{1.55cm}YL{1.55cm}@{}}
+\toprule
+Policy & Behavior & Main cost \\
+\midrule
+No speculation & Load waits until all older store addresses are known & False dependences \\
+Blind & Load issues as soon as its operands are ready & Frequent violations \\
+Selective & Loads predicted to conflict wait for all older store addresses & Over-serialization \\
+Synchronizing & Load waits for the last store of its predicted store set~\cite{storesets} & Table area, aliasing \\
+Bypassing & Predicted store's value given to the load speculatively~\cite{cloaking99,nosq,mascot} & Squash on wrong value \\
+Perfect & Load waits only for its true producer & Not implementable \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Challenges in Designing Memory Dependence Predictors}
+\label{sec:challenges}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, every node/.style={inner sep=1.5pt}]
+\node[draw, rounded corners=1pt, text width=2.45cm, align=left] (a) {\texttt{st [r1] <- r2}\\ \texttt{...}\\ \texttt{ld r3 <- [r1]}\\ \texttt{add r4 <- r3,1}};
+\node[draw, rounded corners=1pt, text width=2.45cm, align=left, right=0.12cm of a] (b) {\texttt{st [r1] <- r2}\\ \texttt{if (x) r1 = r5}\\ \texttt{ld r3 <- [r1]}\\ \texttt{add r4 <- r3,1}};
+\node[draw, rounded corners=1pt, text width=2.45cm, align=left, right=0.12cm of b] (c) {\texttt{st [r1] <- r2}\\ \texttt{...}\\ \texttt{ld r3 <- [r6]}\\ \texttt{(r6 != r1)}};
+\node[below=1pt of a, text width=2.5cm, align=center] {(a) dependence and bypass opportunity};
+\node[below=1pt of b, text width=2.5cm, align=center] {(b) path-dependent dependence};
+\node[below=1pt of c, text width=2.5cm, align=center] {(c) independent, but may alias in the predictor};
+\end{tikzpicture}
+\caption{Three load--store relationships that an MDP must distinguish.}
+\label{fig:example}
+\end{figure}
+
+\textbf{Asymmetric misprediction costs:} A load wrongly predicted independent causes a squash, while one wrongly predicted dependent only waits, so MDPs are biased toward predicting dependence and false dependences become the main source of lost performance~\cite{phast}. For SMB the asymmetry is reversed: a wrong bypass forces a squash, while a missed bypass costs little, which is why MDP and SMB had been implemented with separate predictors before MASCOT~\cite{mascot}.
+
+\textbf{Context dependence:} Whether a load conflicts with a store often depends on the path between them (Fig.~\ref{fig:example}(b)). Kim and Ros observe that a load usually depends on only the youngest conflicting store, and that the minimum useful context is the path between that store and the load~\cite{phast}.
+
+\textbf{Aliasing and capacity:} PC-indexed tables are small relative to large programs, and untagged tables such as the Store Sets SSIT let unrelated instructions collide and create false dependences~\cite{storesets,panayi24}, especially in area-constrained cores~\cite{pgmdp}.
+
+\textbf{Scaling with the window:} Wider pipelines and larger store queues raise the misprediction rate~\cite{phast}, each squash discards more work, and larger store queues make the associative SQ search slower and more power-hungry~\cite{nosq}.
+
+\textbf{Timing and complexity:} The prediction must be ready between decode and dispatch, and context-sensitive predictors search several tables in parallel, increasing latency and energy~\cite{phast,mascot}.
+
+\textbf{Verification and recovery:} Squashing everything after a mis-speculated load can erase the benefit of speculation, while selective re-execution needs more hardware~\cite{cloaking99}.

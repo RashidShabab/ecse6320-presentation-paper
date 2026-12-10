@@ -1,0 +1,81 @@
+% ECSE 6320 Literature Survey -- companion report
+% IEEE-style two-column, single-spaced, 10 pt (IEEEtran conference geometry emulated with article class)
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[top=0.75in,bottom=1in,left=0.625in,right=0.625in,columnsep=0.25in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage{courier}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage[compress]{cite}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,shapes.geometric,calc,backgrounds}
+\usepackage{balance}
+\usepackage{ifthen}
+\setcounter{topnumber}{1}
+\definecolor{ink}{HTML}{1B1F2A}
+\definecolor{amber}{HTML}{D98A2B}
+\definecolor{brick}{HTML}{B5483A}
+\definecolor{paper}{HTML}{F1F3F6}
+\usepackage[hidelinks]{hyperref}
+
+% ---------- IEEE-like section styling ----------
+\renewcommand\thesection{\Roman{section}}
+\renewcommand\thesubsection{\Alph{subsection}}
+\renewcommand\thesubsubsection{\arabic{subsubsection}}
+\titleformat{\section}{\centering\normalfont\bfseries\scshape}{\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{9pt plus 2pt minus 1pt}{4pt plus 1pt}
+\titleformat{\subsection}{\normalfont\bfseries\itshape}{\thesubsection.}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{6pt plus 1pt}{3pt}
+\titleformat{\subsubsection}[runin]{\normalfont\itshape}{\thesubsubsection)}{0.4em}{}[:]
+\titlespacing*{\subsubsection}{\parindent}{3pt}{0.5em}
+\makeatletter
+\renewcommand\p@subsection{\thesection-}
+\makeatother
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0pt}
+
+% ---------- captions ----------
+\renewcommand\thetable{\Roman{table}}
+\captionsetup[table]{name=TABLE,labelsep=newline,font=footnotesize,textfont=sc,justification=centering,skip=3pt}
+\captionsetup[figure]{name=Fig.,labelsep=period,font=footnotesize,justification=justified,singlelinecheck=true,skip=4pt}
+
+\setlist{nosep,leftmargin=1.2em}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+
+\twocolumn[{%
+\begin{center}
+{\fontsize{20}{24}\selectfont A Survey of Techniques for Memory Dependence Prediction\\[2pt] and Speculative Load Scheduling in Out-of-Order Processors\par}
+\vspace{10pt}
+{\large Rashid Shabab\par}
+\vspace{2pt}
+{\small\itshape Department of Electrical, Computer, and Systems Engineering\\
+Rensselaer Polytechnic Institute, Troy, NY, USA\\
+shabar@rpi.edu\par}
+\vspace{12pt}
+\end{center}
+}]
+
+\input{sec1_intro}
+\input{sec2_background}
+\input{sec3_sync}
+\input{sec4_comm}
+\input{sec5_context}
+\input{sec6_software}
+\input{sec7_compare}
+
+{\footnotesize
+\bibliographystyle{ieeetr}
+\bibliography{refs}}
+
+\end{document}

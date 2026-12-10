@@ -1,0 +1,65 @@
+\section{Synchronization-Based Prediction: Store Sets}
+\label{sec:sync}
+
+This section reviews Store Sets, a predictor that delays a predicted-dependent load until the last store of a predicted set of stores has issued. It is trained by memory-order violations and indexed by instruction PC.
+
+\label{sec:storesets}
+
+Chrysos and Emer~\cite{storesets} defined the \emph{store set} of a load as the set of all stores upon which the load has ever depended. The concept addresses two situations that pair-based schemes handle poorly: a load that depends on several stores, for example a variable written on both arms of an \texttt{if} statement, and several loads that depend on the same store. Predictors that track individual store--load pairs need a separate entry for every such pair. A load's store set is approximated in hardware by recording the stores that caused memory-order violations with it.
+
+\subsection{Structures}
+Store Sets uses two tables, shown in Fig.~\ref{fig:storesets}. The \emph{store set identifier table} (SSIT) is indexed by PC for both loads and stores and maps each instruction to a store set identifier (SSID). The \emph{last fetched store table} (LFST) is indexed by SSID and holds the instruction number of the most recently fetched store of each set that has not yet issued~\cite{storesets}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, >=Stealth,
+  tbl/.style={draw, minimum width=1.55cm, minimum height=0.32cm, inner sep=0pt},
+  lbl/.style={font=\scriptsize\bfseries}]
+\node[lbl] at (0.8,2.25) {SSIT};
+\foreach \i/\t in {0/{},1/{SSID=3, v},2/{},3/{SSID=3, v},4/{}} {
+  \node[tbl] (s\i) at (0.8,1.9-0.32*\i) {\t};
+}
+\node[left=2pt of s1, font=\scriptsize] {ld PC};
+\node[left=2pt of s3, font=\scriptsize] {st PC};
+\node[lbl] at (4.0,2.25) {LFST};
+\foreach \i/\t in {0/{},1/{},2/{},3/{inum=1042, v},4/{}} {
+  \node[tbl] (l\i) at (4.0,1.9-0.32*\i) {\t};
+}
+\draw[->] (s1.east) -- node[above, sloped, font=\tiny] {SSID} (l3.west);
+\draw[->] (s3.east) -- (l3.west);
+\node[draw, rounded corners=1pt, align=left, text width=2.25cm, font=\tiny] (ld) at (6.75,1.6) {Load: wait for store 1042 (last store of set 3)};
+\node[draw, rounded corners=1pt, align=left, text width=2.25cm, font=\tiny] (st) at (6.75,0.75) {Store: wait for 1042, then write own inum into LFST[3]};
+\draw[->] (l3.east) -- (ld.west);
+\draw[->] (l3.east) -- (st.west);
+\end{tikzpicture}
+\caption{Store Sets~\cite{storesets}. The PC-indexed SSIT maps a load and the stores it has conflicted with to a common SSID; the LFST records the last fetched in-flight store of each set.}
+\label{fig:storesets}
+\end{figure}
+
+\subsection{Operation}
+When a load is fetched, it reads the SSIT; if it has a valid SSID, it reads the LFST and becomes dependent on the store recorded there. When a store is fetched, it also reads the SSIT and LFST, becomes dependent on the previous store of its set, if any, and then writes its own instruction number into the LFST. When a store issues, it invalidates its LFST entry if the entry still refers to it~\cite{storesets}. Thus stores within a store set execute in fetch order: each store depends on the last fetched store of its set, and each load depends on exactly one store. This design choice avoids the need for a mechanism that waits on several stores at once, and it removes the need for special hardware for write-after-write hazards, because the load effectively depends only on the last store to the address~\cite{storesets}.
+
+\subsection{Training}
+Store sets are built when violations occur, following the rules in Table~\ref{tab:ssrules}. When both instructions already belong to different sets, one set is declared the winner and the losing instruction moves into it; the winner is the set with the smaller number, which guarantees that sets converge after a bounded number of traps~\cite{storesets}. Because the SSIT would otherwise eventually mark every entry valid and impose ordering on unrelated code, its valid bits are cleared every one million cycles, and the predictor retrains~\cite{storesets}.
+
+\begin{table}[t]
+\caption{Store set assignment rules on a violation~\cite{storesets}}
+\label{tab:ssrules}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}L{2.6cm}Y@{}}
+\toprule
+Situation & Action \\
+\midrule
+Neither has an SSID & Allocate a new SSID for both \\
+Only the load has an SSID & Store joins the load's set \\
+Only the store has an SSID & Load joins the store's set \\
+Both have (different) SSIDs & The set with the smaller SSID wins; the other instruction moves into it \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Evaluation}
+The simulated machine issued up to 8 instructions per cycle from a 128-entry instruction queue, running 17 SPEC95 workloads~\cite{storesets}. With unlimited tables, Store Sets achieved near-optimal performance, with \texttt{applu} the worst case at 10--14\% below perfect; without set merging, average performance dropped by about 12\%. The final design used a 4K-entry SSIT, a 128-entry LFST and clearing every one million cycles, and outperformed a 32K-entry store barrier cache by 34\% on average and up to 100\%~\cite{storesets}.
+
+\subsection{Limitations}
+Each store can belong to only one set, the untagged SSIT lets unrelated instructions alias, dependences that vary across loop iterations (as in \texttt{applu}) are serialized, and a store stays in its set until the next clearing even if it conflicts only rarely~\cite{storesets}. These false dependences grow with window size: in an Alder Lake-like core, an 18.5\,KB Store Sets falls 6.0\% short of an ideal predictor~\cite{phast}, and in small gem5 configurations SSIT collisions are a major source of false dependences~\cite{panayi24}.
